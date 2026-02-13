@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 import styles from './page.module.css'
@@ -190,6 +190,23 @@ export default function Home() {
       setLoading(false)
     }
   }
+
+  // Poll for tickets - ensures API-created tickets appear even if Realtime misses them
+  const loadTicketsRef = useRef(loadTickets)
+  loadTicketsRef.current = loadTickets
+  useEffect(() => {
+    const poll = () => loadTicketsRef.current()
+    const pollInterval = 2000 // 2 seconds for responsive updates
+    const interval = setInterval(poll, pollInterval)
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') poll()
+    }
+    window.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [])
 
   const handleLogout = async () => {
     await supabase.auth.signOut()
