@@ -50,6 +50,106 @@ export default function Home() {
     initialize()
   }, [])
 
+  // Set up Realtime subscription for live updates
+  useEffect(() => {
+    if (!supabase) return
+
+    // Helper function to enrich a ticket with user info
+    const enrichTicketWithUsers = async (ticket: any): Promise<Ticket> => {
+      // Get current users from state
+      let currentUsers = users
+      
+      // Build users map
+      const userIds = new Set<string>()
+      if (ticket.user_id) userIds.add(ticket.user_id)
+      if (ticket.assignee_id) userIds.add(ticket.assignee_id)
+      
+      // Check if we need to fetch users
+      const usersMap = new Map(currentUsers.map((u: User) => [u.id, u]))
+      const needsUserFetch = Array.from(userIds).some(id => !usersMap.has(id))
+      
+      if (needsUserFetch) {
+        // Fetch users if we don't have them
+        try {
+          const response = await fetch('/api/users')
+          if (response.ok) {
+            const { users: userList } = await response.json()
+            currentUsers = userList || []
+            setUsers(currentUsers)
+          }
+        } catch (error) {
+          console.error('Error fetching users for enrichment:', error)
+        }
+      }
+      
+      const finalUsersMap = new Map(currentUsers.map((u: User) => [u.id, u]))
+      return {
+        ...ticket,
+        creator: ticket.user_id ? finalUsersMap.get(ticket.user_id) : undefined,
+        assignee: ticket.assignee_id ? finalUsersMap.get(ticket.assignee_id) || null : null,
+      }
+    }
+
+    const channel = supabase
+      .channel('tickets-changes')
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'tickets',
+        },
+        async (payload) => {
+          // When a new ticket is inserted, fetch it with user info
+          const newTicket = payload.new as any
+          const enrichedTicket = await enrichTicketWithUsers(newTicket)
+          setTickets((prev) => {
+            // Insert in correct position to maintain sort order (newest first)
+            const newTickets = [enrichedTicket, ...prev]
+            return newTickets.sort((a, b) => 
+              new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+            )
+          })
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'tickets',
+        },
+        async (payload) => {
+          // When a ticket is updated, enrich it and update in state
+          const updatedTicket = payload.new as any
+          const enrichedTicket = await enrichTicketWithUsers(updatedTicket)
+          setTickets((prev) =>
+            prev.map((ticket) =>
+              ticket.id === enrichedTicket.id ? enrichedTicket : ticket
+            )
+          )
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'tickets',
+        },
+        (payload) => {
+          // When a ticket is deleted, remove it from state
+          const deletedTicketId = payload.old.id
+          setTickets((prev) => prev.filter((ticket) => ticket.id !== deletedTicketId))
+        }
+      )
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [supabase, users])
+
   const loadUsers = async () => {
     try {
       const response = await fetch('/api/users')
@@ -136,7 +236,7 @@ export default function Home() {
       setShowForm(false)
       setEditingTicket(null)
       setFormData({ title: '', description: '', status: 'open', assignee_id: null })
-      loadTickets(users)
+      // No need to reload - Realtime subscription will handle the update
     } catch (error) {
       console.error('Error saving ticket:', error)
       alert('Error saving ticket. Please try again.')
@@ -160,7 +260,7 @@ export default function Home() {
     try {
       const { error } = await supabase.from('tickets').delete().eq('id', id)
       if (error) throw error
-      loadTickets(users)
+      // No need to reload - Realtime subscription will handle the deletion
     } catch (error) {
       console.error('Error deleting ticket:', error)
       alert('Error deleting ticket. Please try again.')
