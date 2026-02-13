@@ -94,7 +94,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json()
-    const { title, description, status, user_id, assignee_id } = body
+    const { title, description, status } = body
 
     // Validate required fields
     if (!title || !description) {
@@ -114,18 +114,15 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // If user_id is not provided, we'll need to handle it
-    // For API calls, you might want to use a service account user_id
-    // or make user_id optional and use a default service user
-    const serviceUserId = user_id || process.env.API_SERVICE_USER_ID
+    // Always use the environment variable for user_id and assignee_id
+    const serviceUserId = process.env.API_SERVICE_USER_ID
 
     if (!serviceUserId) {
       return NextResponse.json(
         {
-          error:
-            'user_id is required. Either provide it in the request body or set API_SERVICE_USER_ID environment variable.',
+          error: 'API_SERVICE_USER_ID environment variable is not set.',
         },
-        { status: 400 }
+        { status: 500 }
       )
     }
 
@@ -138,7 +135,7 @@ export async function POST(request: NextRequest) {
           description,
           status: ticketStatus,
           user_id: serviceUserId,
-          assignee_id: assignee_id || null,
+          assignee_id: serviceUserId,
         },
       ])
       .select()
